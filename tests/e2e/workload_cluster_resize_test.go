@@ -14,7 +14,7 @@ import (
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"os"
-	clusterv1beta1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 	kcfg "sigs.k8s.io/cluster-api/util/kubeconfig"
 	runtimeclient "sigs.k8s.io/controller-runtime/pkg/client"
 )

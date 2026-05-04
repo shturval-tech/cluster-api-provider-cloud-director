@@ -17,19 +17,19 @@ limitations under the License.
 package v1beta2
 
 import (
-	"k8s.io/apimachinery/pkg/runtime"
+	"context"
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
-	"sigs.k8s.io/controller-runtime/pkg/webhook"
-    "sigs.k8s.io/controller-runtime/pkg/webhook/admission"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
 // log is for logging in this package.
 var vcdclusterlog = logf.Log.WithName("vcdcluster-resource")
 
 func (r *VCDCluster) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr).
-		For(r).
+	return ctrl.NewWebhookManagedBy(mgr, r).
+		WithDefaulter(&VCDClusterCustomDefaulter{}).
+		WithValidator(&VCDClusterCustomValidator{}).
 		Complete()
 }
 
@@ -37,39 +37,42 @@ func (r *VCDCluster) SetupWebhookWithManager(mgr ctrl.Manager) error {
 
 //+kubebuilder:webhook:path=/mutate-infrastructure-cluster-x-k8s-io-v1beta2-vcdcluster,mutating=true,failurePolicy=fail,sideEffects=None,groups=infrastructure.cluster.x-k8s.io,resources=vcdclusters,verbs=create;update,versions=v1beta2,name=mutation.vcdcluster.infrastructure.cluster.x-k8s.io,admissionReviewVersions=v1
 
-var _ webhook.Defaulter = &VCDCluster{}
+type VCDClusterCustomDefaulter struct{}
+type VCDClusterCustomValidator struct{}
+
+var _ admission.Defaulter[*VCDCluster] = &VCDClusterCustomDefaulter{}
+var _ admission.Validator[*VCDCluster] = &VCDClusterCustomValidator{}
 
 // Default implements webhook.Defaulter so a webhook will be registered for the type
-func (r *VCDCluster) Default() {
-	vcdclusterlog.Info("default", "name", r.Name)
+func (d *VCDClusterCustomDefaulter) Default(_ context.Context, cluster *VCDCluster) error {
+	vcdclusterlog.Info("default", "name", cluster.Name)
 
 	// TODO(user): fill in your defaulting logic.
+	return nil
 }
 
 // TODO(user): change verbs to "verbs=create;update;delete" if you want to enable deletion validation.
 //+kubebuilder:webhook:path=/validate-infrastructure-cluster-x-k8s-io-v1beta2-vcdcluster,mutating=false,failurePolicy=fail,sideEffects=None,groups=infrastructure.cluster.x-k8s.io,resources=vcdclusters,verbs=create;update,versions=v1beta2,name=validation.vcdcluster.infrastructure.cluster.x-k8s.io,admissionReviewVersions=v1
 
-var _ webhook.Validator = &VCDCluster{}
-
 // ValidateCreate implements webhook.Validator so a webhook will be registered for the type
-func (r *VCDCluster) ValidateCreate() (admission.Warnings, error) {
-	vcdclusterlog.Info("validate create", "name", r.Name)
+func (v *VCDClusterCustomValidator) ValidateCreate(_ context.Context, cluster *VCDCluster) (admission.Warnings, error) {
+	vcdclusterlog.Info("validate create", "name", cluster.Name)
 
 	// TODO(user): fill in your validation logic upon object creation.
 	return nil, nil
 }
 
 // ValidateUpdate implements webhook.Validator so a webhook will be registered for the type
-func (r *VCDCluster) ValidateUpdate(old runtime.Object) (admission.Warnings, error) {
-	vcdclusterlog.Info("validate update", "name", r.Name)
+func (v *VCDClusterCustomValidator) ValidateUpdate(_ context.Context, _, cluster *VCDCluster) (admission.Warnings, error) {
+	vcdclusterlog.Info("validate update", "name", cluster.Name)
 
 	// TODO(user): fill in your validation logic upon object update.
 	return nil, nil
 }
 
 // ValidateDelete implements webhook.Validator so a webhook will be registered for the type
-func (r *VCDCluster) ValidateDelete() (admission.Warnings, error) {
-	vcdclusterlog.Info("validate delete", "name", r.Name)
+func (v *VCDClusterCustomValidator) ValidateDelete(_ context.Context, cluster *VCDCluster) (admission.Warnings, error) {
+	vcdclusterlog.Info("validate delete", "name", cluster.Name)
 
 	// TODO(user): fill in your validation logic upon object deletion.
 	return nil, nil

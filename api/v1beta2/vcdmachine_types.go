@@ -19,7 +19,8 @@ package v1beta2
 import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
+	capiv1beta2 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 )
 
 const (
@@ -157,6 +158,38 @@ func (c *VCDMachine) GetConditions() clusterv1.Conditions {
 // SetConditions sets the conditions on this object.
 func (c *VCDMachine) SetConditions(conditions clusterv1.Conditions) {
 	c.Status.Conditions = conditions
+}
+
+// GetV1Beta1Conditions implements the legacy CAPI conditions interface.
+func (c *VCDMachine) GetV1Beta1Conditions() capiv1beta2.Conditions {
+	out := make(capiv1beta2.Conditions, 0, len(c.Status.Conditions))
+	for _, cond := range c.Status.Conditions {
+		out = append(out, capiv1beta2.Condition{
+			Type:               capiv1beta2.ConditionType(cond.Type),
+			Status:             cond.Status,
+			Severity:           capiv1beta2.ConditionSeverity(cond.Severity),
+			LastTransitionTime: cond.LastTransitionTime,
+			Reason:             cond.Reason,
+			Message:            cond.Message,
+		})
+	}
+	return out
+}
+
+// SetV1Beta1Conditions implements the legacy CAPI conditions interface.
+func (c *VCDMachine) SetV1Beta1Conditions(conditions capiv1beta2.Conditions) {
+	out := make(clusterv1.Conditions, 0, len(conditions))
+	for _, cond := range conditions {
+		out = append(out, clusterv1.Condition{
+			Type:               clusterv1.ConditionType(cond.Type),
+			Status:             cond.Status,
+			Severity:           clusterv1.ConditionSeverity(cond.Severity),
+			LastTransitionTime: cond.LastTransitionTime,
+			Reason:             cond.Reason,
+			Message:            cond.Message,
+		})
+	}
+	c.Status.Conditions = out
 }
 func init() {
 	SchemeBuilder.Register(&VCDMachine{}, &VCDMachineList{})

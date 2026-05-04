@@ -32,18 +32,19 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/klog"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	clusterv1exp "sigs.k8s.io/cluster-api/api/core/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
 	"sigs.k8s.io/cluster-api/util/annotations"
-	"sigs.k8s.io/cluster-api/util/conditions"
+	conditions "sigs.k8s.io/cluster-api/util/conditions/deprecated/v1beta1"
 	"sigs.k8s.io/cluster-api/util/patch"
 	"sigs.k8s.io/cluster-api/util/predicates"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
-	"sigs.k8s.io/controller-runtime/pkg/source"
 
 	infrav1 "github.com/vmware/cluster-api-provider-cloud-director/api/v1beta2"
 	"github.com/vmware/cluster-api-provider-cloud-director/pkg/capisdk"
@@ -169,7 +170,7 @@ func (r *VCDMachineReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	// If the machine is not being deleted, check if the infrastructure is ready. If not ready, return and wait for
 	// the cluster object to be updated
-	if !machineBeingDeleted && !cluster.Status.InfrastructureReady {
+	if !machineBeingDeleted && !conditions.IsTrue(cluster, clusterv1.ClusterInfrastructureReadyCondition) {
 		log.Info("Waiting for VCDCluster Controller to create cluster infrastructure")
 		conditions.MarkFalse(vcdMachine, ContainerProvisionedCondition,
 			WaitingForClusterInfrastructureReason, clusterv1.ConditionSeverityInfo, "")
@@ -197,7 +198,7 @@ func patchVCDMachine(ctx context.Context, patchHelper *patch.Helper, vcdMachine 
 	return patchHelper.Patch(
 		ctx,
 		vcdMachine,
-		patch.WithOwnedConditions{Conditions: []clusterv1.ConditionType{
+		patch.WithOwnedV1Beta1Conditions{Conditions: []clusterv1.ConditionType{
 			clusterv1.ReadyCondition,
 			ContainerProvisionedCondition,
 			BootstrapExecSucceededCondition,
@@ -320,7 +321,7 @@ func getVMIDFromProviderID(providerID *string) string {
 func checkIfMachineNodeIsUnhealthy(machine *clusterv1.Machine) bool {
 	if conditions.IsUnknown(machine, clusterv1.MachineNodeHealthyCondition) || conditions.IsFalse(machine, clusterv1.MachineNodeHealthyCondition) {
 		switch conditions.GetReason(machine, clusterv1.MachineNodeHealthyCondition) {
-		case clusterv1.NodeNotFoundReason, clusterv1.NodeConditionsFailedReason:
+		case clusterv1.MachineNodeDoesNotExistReason, clusterv1.MachineNodeNotHealthyReason:
 			return true
 		default:
 			// handles the reasons clusterv1.WaitingForNodeRefReason and clusterv1.NodeProvisioningReason
@@ -338,7 +339,7 @@ func (r *VCDMachineReconciler) reconcileNormal(ctx context.Context, cluster *clu
 	log := ctrl.LoggerFrom(ctx, "machine", machine.Name, "cluster", vcdCluster.Name)
 
 	// To avoid spamming RDEs with updates, only update the RDE with events when machine creation is ongoing
-	skipRDEEventUpdates := machine.Status.BootstrapReady
+	skipRDEEventUpdates := conditions.IsTrue(machine, clusterv1.BootstrapReadyV1Beta1Condition)
 
 	workloadVCDClient, err := createVCDClientFromSecrets(ctx, r.Client, vcdCluster)
 	if err != nil {
@@ -387,11 +388,11 @@ func (r *VCDMachineReconciler) reconcileNormal(ctx context.Context, cluster *clu
 
 	if machine.Spec.Bootstrap.DataSecretName == nil {
 		if !util.IsControlPlaneMachine(machine) && !conditions.IsTrue(cluster,
-			clusterv1.ControlPlaneInitializedCondition) {
+			clusterv1.ClusterControlPlaneInitializedCondition) {
 
 			log.Info("Waiting for the control plane to be initialized")
 			conditions.MarkFalse(vcdMachine, ContainerProvisionedCondition,
-				clusterv1.WaitingForControlPlaneAvailableReason, clusterv1.ConditionSeverityInfo, "")
+				"WaitingForControlPlaneAvailable", clusterv1.ConditionSeverityInfo, "")
 			return ctrl.Result{}, nil
 		}
 
@@ -610,17 +611,17 @@ func (r *VCDMachineReconciler) reconcileNormal(ctx context.Context, cluster *clu
 
 	// set address in machine status
 	machineAddress := primaryNetwork.IPAddress
-	vcdMachine.Status.Addresses = []clusterv1.MachineAddress{
+	vcdMachine.Status.Addresses = []clusterv1exp.MachineAddress{
 		{
-			Type:    clusterv1.MachineHostName,
+			Type:    clusterv1exp.MachineHostName,
 			Address: vm.VM.Name,
 		},
 		{
-			Type:    clusterv1.MachineInternalIP,
+			Type:    clusterv1exp.MachineInternalIP,
 			Address: machineAddress,
 		},
 		{
-			Type:    clusterv1.MachineExternalIP,
+			Type:    clusterv1exp.MachineExternalIP,
 			Address: machineAddress,
 		},
 	}
@@ -1163,7 +1164,7 @@ func (r *VCDMachineReconciler) reconcileDelete(ctx context.Context, cluster *clu
 			addresses := vcdMachine.Status.Addresses
 			addressToBeDeleted := ""
 			for _, address := range addresses {
-				if address.Type == clusterv1.MachineInternalIP {
+				if address.Type == clusterv1exp.MachineInternalIP {
 					addressToBeDeleted = address.Address
 				}
 			}
@@ -1379,10 +1380,10 @@ func (r *VCDMachineReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Ma
 	if err != nil {
 		return err
 	}
-	c, err := ctrl.NewControllerManagedBy(mgr).
+	_, err = ctrl.NewControllerManagedBy(mgr).
 		For(&infrav1.VCDMachine{}).
 		WithOptions(options).
-		WithEventFilter(predicates.ResourceNotPaused(ctrl.LoggerFrom(ctx))).
+		WithEventFilter(predicates.ResourceNotPaused(mgr.GetScheme(), ctrl.LoggerFrom(ctx))).
 		Watches(
 			&clusterv1.Machine{},
 			handler.EnqueueRequestsFromMapFunc(util.MachineToInfrastructureMapFunc(
@@ -1395,17 +1396,14 @@ func (r *VCDMachineReconciler) SetupWithManager(ctx context.Context, mgr ctrl.Ma
 				r.VCDClusterToVCDMachines,
 			),
 		).
+		Watches(
+			&clusterv1.Cluster{},
+			handler.EnqueueRequestsFromMapFunc(clusterToVCDMachines),
+			builder.WithPredicates(predicates.ClusterUnpausedAndInfrastructureProvisioned(mgr.GetScheme(), ctrl.LoggerFrom(ctx))),
+		).
 		Build(r)
 	if err != nil {
 		return fmt.Errorf("unable to build controller for VCDMachine: [%v]", err)
-	}
-
-	if err = c.Watch(
-		source.Kind(mgr.GetCache(), &clusterv1.Cluster{}),
-		handler.EnqueueRequestsFromMapFunc(clusterToVCDMachines),
-		predicates.ClusterUnpausedAndInfrastructureReady(ctrl.LoggerFrom(ctx)),
-	); err != nil {
-		return fmt.Errorf("unable to add a watch for ready clusters: [%v]", err)
 	}
 
 	return nil

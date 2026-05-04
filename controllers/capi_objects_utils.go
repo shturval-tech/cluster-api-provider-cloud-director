@@ -11,15 +11,22 @@ import (
 	"gopkg.in/yaml.v2"
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
-	"sigs.k8s.io/cluster-api/bootstrap/kubeadm/api/v1beta1"
-	kcpv1 "sigs.k8s.io/cluster-api/controlplane/kubeadm/api/v1beta1"
-	addonsv1 "sigs.k8s.io/cluster-api/exp/addons/api/v1beta1"
+	addonsv1 "sigs.k8s.io/cluster-api/api/addons/v1beta1"
+	"sigs.k8s.io/cluster-api/api/bootstrap/kubeadm/v1beta1"
+	kcpv1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"strings"
 )
 
 const tkgVersionLabel = "TKGVERSION"
+
+func ptrInt32(v *int32) int32 {
+	if v == nil {
+		return 0
+	}
+	return *v
+}
 
 func getTKGVersion(cluster *clusterv1.Cluster) string {
 	annotationsMap := cluster.GetAnnotations()
@@ -349,7 +356,7 @@ func getVCDMachineTemplateFromMachineDeployment(ctx context.Context, cli client.
 	vcdMachineTemplateRef := md.Spec.Template.Spec.InfrastructureRef
 	vcdMachineTemplate := &infrav1.VCDMachineTemplate{}
 	vcdMachineTemplateKey := client.ObjectKey{
-		Namespace: vcdMachineTemplateRef.Namespace,
+		Namespace: md.Namespace,
 		Name:      vcdMachineTemplateRef.Name,
 	}
 	if err := cli.Get(ctx, vcdMachineTemplateKey, vcdMachineTemplate); err != nil {
@@ -368,10 +375,10 @@ func getMachineListFromCluster(ctx context.Context, cli client.Client, cluster c
 	return machineList, nil
 }
 
-func getVCDMachineTemplateByObjRef(ctx context.Context, cli client.Client, objRef v1.ObjectReference) (*infrav1.VCDMachineTemplate, error) {
+func getVCDMachineTemplateByObjRef(ctx context.Context, cli client.Client, namespace string, objRef clusterv1.ContractVersionedObjectReference) (*infrav1.VCDMachineTemplate, error) {
 	vcdMachineTemplate := &infrav1.VCDMachineTemplate{}
 	vcdMachineTemplateKey := client.ObjectKey{
-		Namespace: objRef.Namespace,
+		Namespace: namespace,
 		Name:      objRef.Name,
 	}
 	if err := cli.Get(ctx, vcdMachineTemplateKey, vcdMachineTemplate); err != nil {
@@ -381,10 +388,10 @@ func getVCDMachineTemplateByObjRef(ctx context.Context, cli client.Client, objRe
 	return vcdMachineTemplate, nil
 }
 
-func getKubeadmConfigTemplateByObjRef(ctx context.Context, cli client.Client, objRef v1.ObjectReference) (*v1beta1.KubeadmConfigTemplate, error) {
+func getKubeadmConfigTemplateByObjRef(ctx context.Context, cli client.Client, namespace string, objRef clusterv1.ContractVersionedObjectReference) (*v1beta1.KubeadmConfigTemplate, error) {
 	kubeadmConfigTemplate := &v1beta1.KubeadmConfigTemplate{}
 	kubeadmConfigTemplateKey := client.ObjectKey{
-		Namespace: objRef.Namespace,
+		Namespace: namespace,
 		Name:      objRef.Name,
 	}
 	if err := cli.Get(ctx, kubeadmConfigTemplateKey, kubeadmConfigTemplate); err != nil {
@@ -455,7 +462,7 @@ func getNodePoolList(ctx context.Context, cli client.Client, cluster clusterv1.C
 			StorageProfile:    vcdMachineTemplate.Spec.Template.Spec.StorageProfile,
 			DiskSizeMb:        int32(vcdMachineTemplate.Spec.Template.Spec.DiskSize.Value() / (1024 * 1024)),
 			DesiredReplicas:   desiredReplicasCount,
-			AvailableReplicas: md.Status.ReadyReplicas,
+			AvailableReplicas: ptrInt32(md.Status.ReadyReplicas),
 			NodeStatus:        nodeStatusMap,
 		}
 		nodePoolList = append(nodePoolList, nodePool)
@@ -520,20 +527,26 @@ func getK8sClusterObjects(ctx context.Context, cli client.Client, cluster cluste
 		return nil, fmt.Errorf("failed to get all the MachineDeployments from Cluster: [%v]", err)
 	}
 
-	vcdMachineTemplateNameToObjRef := make(map[string]v1.ObjectReference)
+	vcdMachineTemplateNameToObjRef := make(map[string]clusterv1.ContractVersionedObjectReference)
 	for _, kcp := range kcpList.Items {
-		vcdMachineTemplateNameToObjRef[kcp.Spec.MachineTemplate.InfrastructureRef.Name] = kcp.Spec.MachineTemplate.InfrastructureRef
+		vcdMachineTemplateNameToObjRef[kcp.Spec.MachineTemplate.InfrastructureRef.Name] = clusterv1.ContractVersionedObjectReference{
+			APIGroup: "",
+			Kind:     kcp.Spec.MachineTemplate.InfrastructureRef.Kind,
+			Name:     kcp.Spec.MachineTemplate.InfrastructureRef.Name,
+		}
 	}
 
-	kubeadmConfigTemplateNameToObjRef := make(map[string]*v1.ObjectReference)
+	kubeadmConfigTemplateNameToObjRef := make(map[string]clusterv1.ContractVersionedObjectReference)
 	for _, md := range mdList.Items {
 		vcdMachineTemplateNameToObjRef[md.Spec.Template.Spec.InfrastructureRef.Name] = md.Spec.Template.Spec.InfrastructureRef
-		kubeadmConfigTemplateNameToObjRef[md.Spec.Template.Spec.Bootstrap.ConfigRef.Name] = md.Spec.Template.Spec.Bootstrap.ConfigRef
+		if md.Spec.Template.Spec.Bootstrap.ConfigRef.IsDefined() {
+			kubeadmConfigTemplateNameToObjRef[md.Spec.Template.Spec.Bootstrap.ConfigRef.Name] = md.Spec.Template.Spec.Bootstrap.ConfigRef
+		}
 	}
 
 	vcdMachineTemplates := make([]*infrav1.VCDMachineTemplate, 0)
 	for _, objRef := range vcdMachineTemplateNameToObjRef {
-		vcdMachineTemplate, err := getVCDMachineTemplateByObjRef(ctx, cli, objRef)
+		vcdMachineTemplate, err := getVCDMachineTemplateByObjRef(ctx, cli, cluster.Namespace, objRef)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get VCDMachineTemplate by ObjectReference [%v]: [%v]", objRef, err)
 		}
@@ -542,7 +555,7 @@ func getK8sClusterObjects(ctx context.Context, cli client.Client, cluster cluste
 
 	kubeadmConfigTemplates := make([]*v1beta1.KubeadmConfigTemplate, 0)
 	for _, objRef := range kubeadmConfigTemplateNameToObjRef {
-		kubeadmConifgTemplate, err := getKubeadmConfigTemplateByObjRef(ctx, cli, *objRef)
+		kubeadmConifgTemplate, err := getKubeadmConfigTemplateByObjRef(ctx, cli, cluster.Namespace, objRef)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get KubeadmConfigTemplate by ObjectReference [%v]: [%v]", objRef, err)
 		}
@@ -641,7 +654,7 @@ func hasClusterReconciledToDesiredK8Version(ctx context.Context, cli client.Clie
 			return false, fmt.Errorf("failed to fetch machines for the kubeadm control plane object [%s] for cluster [%s]: [%v]", kcp.Name, clusterName, err)
 		}
 		for _, machine := range machines {
-			if machine.Spec.Version != nil && *machine.Spec.Version != expectedVersion {
+			if machine.Spec.Version != "" && machine.Spec.Version != expectedVersion {
 				return false, nil
 			}
 		}
@@ -653,7 +666,7 @@ func hasClusterReconciledToDesiredK8Version(ctx context.Context, cli client.Clie
 			return false, fmt.Errorf("failed to fetch machines for the machine deployment [%s] for cluster [%s]: [%v]", md.Name, clusterName, err)
 		}
 		for _, machine := range machineList.Items {
-			if machine.Spec.Version != nil && *machine.Spec.Version != expectedVersion {
+			if machine.Spec.Version != "" && machine.Spec.Version != expectedVersion {
 				return false, nil
 			}
 		}

@@ -32,10 +32,10 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/klog"
-	clusterv1 "sigs.k8s.io/cluster-api/api/v1beta1"
-	kcpv1 "sigs.k8s.io/cluster-api/controlplane/kubeadm/api/v1beta1"
+	kcpv1 "sigs.k8s.io/cluster-api/api/controlplane/kubeadm/v1beta1"
+	clusterv1 "sigs.k8s.io/cluster-api/api/core/v1beta2"
 	"sigs.k8s.io/cluster-api/util"
-	"sigs.k8s.io/cluster-api/util/conditions"
+	conditions "sigs.k8s.io/cluster-api/util/conditions/deprecated/v1beta1"
 	kcfg "sigs.k8s.io/cluster-api/util/kubeconfig"
 	"sigs.k8s.io/cluster-api/util/patch"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -157,7 +157,7 @@ func patchVCDCluster(ctx context.Context, patchHelper *patch.Helper, vcdCluster 
 	return patchHelper.Patch(
 		ctx,
 		vcdCluster,
-		patch.WithOwnedConditions{Conditions: []clusterv1.ConditionType{
+		patch.WithOwnedV1Beta1Conditions{Conditions: []clusterv1.ConditionType{
 			clusterv1.ReadyCondition,
 			LoadBalancerAvailableCondition,
 		}},
@@ -607,7 +607,7 @@ func (r *VCDClusterReconciler) reconcileRDE(ctx context.Context, cluster *cluste
 	}
 
 	clusterApiStatusPhase := ClusterApiStatusPhaseNotReady
-	if cluster.Status.ControlPlaneReady {
+	if conditions.IsTrue(cluster, clusterv1.ControlPlaneReadyV1Beta1Condition) {
 		clusterApiStatusPhase = ClusterApiStatusPhaseReady
 	}
 	controlPlanePort := vcdCluster.Spec.ControlPlaneEndpoint.Port
@@ -799,7 +799,7 @@ func (r *VCDClusterReconciler) reconcileNormal(ctx context.Context, cluster *clu
 				if updatedErr != nil {
 					log.Error(updatedErr, "failed to add RdeError into RDE", "rdeID", vcdCluster.Status.InfraId)
 				}
-				return ctrl.Result{}, errors.Wrapf(fmt.Errorf(msg), msg)
+				return ctrl.Result{}, errors.New(msg)
 
 			} else if resp.StatusCode != http.StatusOK {
 				msg := fmt.Sprintf("Invalid status code [%d] while checking if RDE is already present for the cluster using the entityTYpeID [%s]",
@@ -809,7 +809,7 @@ func (r *VCDClusterReconciler) reconcileNormal(ctx context.Context, cluster *clu
 				if updatedErr != nil {
 					log.Error(updatedErr, "failed to add RdeError into RDE", "rdeID", vcdCluster.Status.InfraId)
 				}
-				return ctrl.Result{}, errors.Wrapf(err, msg)
+				return ctrl.Result{}, errors.Wrapf(err, "%s", msg)
 			}
 			err = capvcdRdeManager.RdeManager.RemoveErrorByNameOrIdFromErrorSet(ctx, vcdsdk.ComponentCAPVCD, capisdk.RdeError, "", "")
 			if err != nil {
@@ -1200,7 +1200,7 @@ func (r *VCDClusterReconciler) reconcileNormal(ctx context.Context, cluster *clu
 	// TODO Check if updating ovdcNetwork, Org and Vdc should be done somewhere earlier in the code.
 	vcdCluster.Status.Ready = true
 	conditions.MarkTrue(vcdCluster, LoadBalancerAvailableCondition)
-	if cluster.Status.ControlPlaneReady {
+	if conditions.IsTrue(cluster, clusterv1.ControlPlaneReadyV1Beta1Condition) {
 		err = capvcdRdeManager.AddToEventSet(ctx, capisdk.ControlplaneReady, infraID, "", "", skipRDEEventUpdates)
 		if err != nil {
 			log.Error(err, "failed to add ControlPlaneReady event into RDE", "rdeID", infraID)
@@ -1220,6 +1220,7 @@ func (r *VCDClusterReconciler) reconcileDelete(ctx context.Context,
 	}
 	conditions.MarkFalse(vcdCluster, LoadBalancerAvailableCondition, clusterv1.DeletingReason,
 		clusterv1.ConditionSeverityInfo, "")
+	vcdCluster.Status.Ready = false
 
 	// restore vcdCluster status
 	vcdCluster.Status.VAppMetadataUpdated = true

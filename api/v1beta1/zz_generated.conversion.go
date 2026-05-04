@@ -28,7 +28,7 @@ import (
 	v1 "k8s.io/api/core/v1"
 	conversion "k8s.io/apimachinery/pkg/conversion"
 	runtime "k8s.io/apimachinery/pkg/runtime"
-	apiv1beta1 "sigs.k8s.io/cluster-api/api/v1beta1"
+	apiv1beta1 "sigs.k8s.io/cluster-api/api/core/v1beta1"
 )
 
 func init() {
@@ -222,7 +222,7 @@ func RegisterConversions(s *runtime.Scheme) error {
 }
 
 func Convert_v1beta2_VCDClusterStatus_To_v1beta1_VCDClusterStatus(in *v1beta2.VCDClusterStatus, out *VCDClusterStatus, s conversion.Scope) error {
-    return autoConvert_v1beta2_VCDClusterStatus_To_v1beta1_VCDClusterStatus(in, out, s)
+	return autoConvert_v1beta2_VCDClusterStatus_To_v1beta1_VCDClusterStatus(in, out, s)
 }
 
 func autoConvert_v1beta1_APIEndpoint_To_v1beta2_APIEndpoint(in *APIEndpoint, out *v1beta2.APIEndpoint, s conversion.Scope) error {
